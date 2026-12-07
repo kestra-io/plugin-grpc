@@ -168,7 +168,18 @@ jar {
 
 shadowJar {
     archiveClassifier.set(null)
+    // The repository conventions plugin defaults to EXCLUDE, which drops duplicate META-INF/services files
+    // before the merge transformer sees them (breaks gRPC 'pick_first' lookup). INCLUDE lets them be merged.
+    duplicatesStrategy = DuplicatesStrategy.INCLUDE
     mergeServiceFiles()
+    // Fail the build if service files were not merged, instead of failing at runtime on the first gRPC call.
+    doLast {
+        def entry = "META-INF/services/io.grpc.LoadBalancerProvider"
+        def content = zipTree(archiveFile.get().asFile).matching { include entry }.singleFile.text
+        if (!content.contains("io.grpc.internal.PickFirstLoadBalancerProvider")) {
+            throw new GradleException("shadowJar: ${entry} is missing PickFirstLoadBalancerProvider, service files were not merged")
+        }
+    }
 }
 
 /**********************************************************************************************************************\

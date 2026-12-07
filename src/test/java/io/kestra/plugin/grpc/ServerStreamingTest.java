@@ -4,6 +4,7 @@ import io.grpc.health.v1.HealthCheckResponse.ServingStatus;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.common.FetchType;
+import io.kestra.core.models.validations.ModelValidator;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.serializers.FileSerde;
 import io.kestra.core.utils.IdUtils;
@@ -30,6 +31,42 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class ServerStreamingTest {
     @Inject
     private RunContextFactory runContextFactory;
+
+    @Inject
+    private ModelValidator modelValidator;
+
+    // Guards against bean validation annotations on Property fields, which fail flow save with HV000030.
+    @Test
+    void validatesWithPropertyFields() {
+        var task = ServerStreaming.builder()
+            .id(IdUtils.create())
+            .type(ServerStreaming.class.getName())
+            .host(Property.ofValue("localhost"))
+            .service(Property.ofValue("grpc.health.v1.Health"))
+            .method(Property.ofValue("Watch"))
+            .maxMessages(Property.ofValue(10))
+            .options(GrpcOptions.builder().deadline(Property.ofValue(Duration.ofSeconds(5))).build())
+            .build();
+
+        assertThat(modelValidator.isValid(task).isPresent(), is(false));
+    }
+
+    @Test
+    void rejectsMaxMessagesOutOfBounds() {
+        for (var invalid : new int[]{0, -1, ServerStreaming.MAX_MESSAGES_LIMIT + 1}) {
+            var task = ServerStreaming.builder()
+                .id(IdUtils.create())
+                .type(ServerStreaming.class.getName())
+                .host(Property.ofValue("localhost"))
+                .service(Property.ofValue("grpc.health.v1.Health"))
+                .method(Property.ofValue("Watch"))
+                .maxMessages(Property.ofValue(invalid))
+                .build();
+
+            var e = assertThrows(IllegalArgumentException.class, () -> task.run(runContextFactory.of()));
+            assertThat(e.getMessage(), containsString("'maxMessages' must be between 1 and"));
+        }
+    }
 
     private ServerStreaming.ServerStreamingBuilder<?, ?> watch(GrpcTestServer server) {
         return ServerStreaming.builder()

@@ -13,8 +13,6 @@ import io.kestra.core.models.tasks.common.FetchType;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.FileSerde;
 import io.swagger.v3.oas.annotations.media.Schema;
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -95,6 +93,8 @@ import java.util.Map;
     }
 )
 public class ServerStreaming extends AbstractGrpc implements RunnableTask<ServerStreaming.Output> {
+    static final int MAX_MESSAGES_LIMIT = 10_000_000;
+
     @Schema(
         title = "Maximum number of messages",
         description = """
@@ -102,8 +102,6 @@ public class ServerStreaming extends AbstractGrpc implements RunnableTask<Server
             The stream also ends when the server completes it. Between 1 and 10000000, defaults to `100`."""
     )
     @Builder.Default
-    @Min(1)
-    @Max(10_000_000)
     @PluginProperty(group = "reliability")
     private Property<Integer> maxMessages = Property.ofValue(100);
 
@@ -130,6 +128,10 @@ public class ServerStreaming extends AbstractGrpc implements RunnableTask<Server
             throw new IllegalArgumentException("'fetchType' must be FETCH or STORE, got " + rFetchType);
         }
         var rMaxMessages = runContext.render(maxMessages).as(Integer.class).orElse(100);
+        // Bean validation can't check a Property<Integer>, so the bound is enforced after rendering.
+        if (rMaxMessages < 1 || rMaxMessages > MAX_MESSAGES_LIMIT) {
+            throw new IllegalArgumentException("'maxMessages' must be between 1 and " + MAX_MESSAGES_LIMIT + ", got " + rMaxMessages);
+        }
 
         var channel = openChannel(runContext);
         try {
