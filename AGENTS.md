@@ -3,13 +3,13 @@
 ## What
 
 - Provides plugin components under `io.kestra.plugin.grpc`.
-- Includes classes such as `Example`, `Trigger`.
+- Includes the `Request` (unary) and `ServerStreaming` tasks.
 
 ## Why
 
-- What user problem does this solve? Teams need a concrete starting point for building and validating new Kestra plugins without recreating the same project scaffolding from scratch.
-- Why would a team adopt this plugin in a workflow? It gives plugin authors a ready-made reference repo they can adapt alongside their own build, test, and publishing workflow.
-- What operational/business outcome does it enable? It shortens plugin delivery time, reduces setup mistakes, and makes internal or partner plugin development more repeatable.
+- Teams can call gRPC services from flows without writing client code or generating stubs.
+- The schema comes from server reflection or a `.binpb` descriptor set stored in internal storage.
+- Supports plaintext, TLS and mTLS, headers for auth, deadlines, keepalive and message size limits.
 
 ## How
 
@@ -25,7 +25,11 @@ Infrastructure dependencies (Docker Compose services):
 
 ### Key Plugin Classes
 
-- `io.kestra.plugin.grpc.Example`
+- `io.kestra.plugin.grpc.AbstractGrpc`: shared connection and call properties, channel and request building.
+- `io.kestra.plugin.grpc.Request`: unary RPC.
+- `io.kestra.plugin.grpc.ServerStreaming`: server-streaming RPC (`fetchType` FETCH or STORE).
+- `io.kestra.plugin.grpc.DescriptorResolver`: reflection (v1 then v1alpha) and descriptor set loading.
+- `io.kestra.plugin.grpc.model.GrpcOptions`: deadline, keepalive, message size and TLS options.
 
 ### Project Structure
 

@@ -1,7 +1,7 @@
 group: io.kestra.plugin.grpc
 name: "grpc"
 title: "gRPC"
-description: "gRPC plugin for Kestra"
+description: "Call gRPC services with unary and server-streaming RPCs, using server reflection or a protobuf descriptor set."
 body: ""
 videos: []
 createdBy: "Kestra Core Team"

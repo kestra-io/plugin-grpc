@@ -1,0 +1,208 @@
+package io.kestra.plugin.grpc;
+
+import io.grpc.MethodDescriptor;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
+import io.grpc.stub.ClientCalls;
+import io.kestra.core.models.annotations.Example;
+import io.kestra.core.models.annotations.Plugin;
+import io.kestra.core.models.annotations.PluginProperty;
+import io.kestra.core.models.property.Property;
+import io.kestra.core.models.tasks.RunnableTask;
+import io.kestra.core.models.tasks.common.FetchType;
+import io.kestra.core.runners.RunContext;
+import io.kestra.core.serializers.FileSerde;
+import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import lombok.Builder;
+import lombok.EqualsAndHashCode;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.ToString;
+import lombok.experimental.SuperBuilder;
+
+import java.io.BufferedOutputStream;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+@SuperBuilder
+@ToString
+@EqualsAndHashCode
+@Getter
+@NoArgsConstructor
+@Schema(
+    title = "Consume a server-streaming gRPC method",
+    description = """
+        Sends one request message and collects up to `maxMessages` response messages, then cancels the stream. \
+        Messages are returned inline (`fetchType: FETCH`) or written to internal storage (`fetchType: STORE`). \
+        A stream may never end on its own, so setting `options.deadline` is recommended. \
+        The task-level `timeout` also applies."""
+)
+@Plugin(
+    examples = {
+        @Example(
+            title = "Collect the first 10 messages of a server stream.",
+            full = true,
+            code = """
+                id: grpc_watch
+                namespace: company.team
+
+                tasks:
+                  - id: watch
+                    type: io.kestra.plugin.grpc.ServerStreaming
+                    host: grpc.example.com
+                    service: grpc.health.v1.Health
+                    method: Watch
+                    maxMessages: 10
+                    options:
+                      deadline: PT30S
+                    message:
+                      service: my.package.MyService
+                """
+        ),
+        @Example(
+            title = "Store a large stream in internal storage and read it from a later task.",
+            full = true,
+            code = """
+                id: grpc_stream_to_storage
+                namespace: company.team
+
+                tasks:
+                  - id: stream
+                    type: io.kestra.plugin.grpc.ServerStreaming
+                    host: localhost
+                    port: 50051
+                    plaintext: true
+                    service: my.package.EventService
+                    method: Subscribe
+                    fetchType: STORE
+                    maxMessages: 100000
+                    headers:
+                      authorization: "Bearer {{ secret('GRPC_TOKEN') }}"
+                    options:
+                      deadline: PT5M
+
+                  - id: log_uri
+                    type: io.kestra.plugin.core.log.Log
+                    message: "Stored {{ outputs.stream.count }} messages in {{ outputs.stream.uri }}"
+                """
+        )
+    }
+)
+public class ServerStreaming extends AbstractGrpc implements RunnableTask<ServerStreaming.Output> {
+    @Schema(
+        title = "Maximum number of messages",
+        description = """
+            Stop and cancel the stream once this many messages were received. \
+            The stream also ends when the server completes it. Between 1 and 10000000, defaults to `100`."""
+    )
+    @Builder.Default
+    @Min(1)
+    @Max(10_000_000)
+    @PluginProperty(group = "reliability")
+    private Property<Integer> maxMessages = Property.ofValue(100);
+
+    @Schema(
+        title = "Output mode",
+        description = """
+            `FETCH` returns the messages in the `messages` output. \
+            `STORE` writes one message per line to an internal storage file returned in `uri`, \
+            which is the right choice for large streams. Defaults to `FETCH`."""
+    )
+    @Builder.Default
+    @PluginProperty(group = "processing")
+    private Property<FetchType> fetchType = Property.ofValue(FetchType.FETCH);
+
+    @Override
+    public void kill() {
+        cancelActiveCall();
+    }
+
+    @Override
+    public Output run(RunContext runContext) throws Exception {
+        var rFetchType = runContext.render(fetchType).as(FetchType.class).orElse(FetchType.FETCH);
+        if (rFetchType != FetchType.FETCH && rFetchType != FetchType.STORE) {
+            throw new IllegalArgumentException("'fetchType' must be FETCH or STORE, got " + rFetchType);
+        }
+        var rMaxMessages = runContext.render(maxMessages).as(Integer.class).orElse(100);
+
+        var channel = openChannel(runContext);
+        try {
+            var call = prepare(runContext, channel, MethodDescriptor.MethodType.SERVER_STREAMING);
+            var messages = new ArrayList<Map<String, Object>>();
+            var file = rFetchType == FetchType.STORE ? runContext.workingDir().createTempFile(".ion").toFile() : null;
+            var count = 0;
+            var status = Status.OK;
+
+            try (OutputStream out = file == null ? null : new BufferedOutputStream(new FileOutputStream(file))) {
+                var stream = ClientCalls.blockingServerStreamingCall(call.channel(), call.method(), call.callOptions(), call.request());
+                while (count < rMaxMessages && stream.hasNext()) {
+                    var message = toMap(stream.next());
+                    if (out == null) {
+                        messages.add(message);
+                    } else {
+                        FileSerde.write(out, message);
+                    }
+                    count++;
+                }
+                if (count >= rMaxMessages) {
+                    channel.shutdownNow();
+                }
+            } catch (StatusRuntimeException e) {
+                status = handleFailure(runContext, call, e);
+            }
+
+            URI uri = file == null ? null : runContext.storage().putFile(file);
+            runContext.logger().info("Received {} message(s) from {}", count, call.uri());
+
+            return Output.builder()
+                .messages(file == null ? messages : null)
+                .uri(uri)
+                .count(count)
+                .statusCode(status.getCode().name())
+                .trailers(trailersOf(call))
+                .build();
+        } finally {
+            closeChannel(channel);
+        }
+    }
+
+    @Builder
+    @Getter
+    public static class Output implements io.kestra.core.models.tasks.Output {
+        @Schema(
+            title = "Received messages",
+            description = "Messages as maps using the proto JSON mapping. Only set when `fetchType` is `FETCH`."
+        )
+        private final List<Map<String, Object>> messages;
+
+        @Schema(
+            title = "Stored messages file",
+            description = "Internal storage URI of the file holding one message per line. Only set when `fetchType` is `STORE`."
+        )
+        private final URI uri;
+
+        @Schema(
+            title = "Message count",
+            description = "Number of messages received before the stream ended or was cancelled."
+        )
+        private final Integer count;
+
+        @Schema(
+            title = "Status code name",
+            description = "gRPC status code name at the end of the stream, such as `OK` or `DEADLINE_EXCEEDED`."
+        )
+        private final String statusCode;
+
+        @Schema(
+            title = "Trailers",
+            description = "Trailing metadata sent by the server when the stream ended. Empty when the stream was cancelled early."
+        )
+        private final Map<String, String> trailers;
+    }
+}
