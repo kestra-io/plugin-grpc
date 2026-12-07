@@ -176,6 +176,21 @@ class ServerStreamingTest {
     }
 
     @Test
+    void deadlineKeepsReceivedMessagesWithDefaults() throws Exception {
+        try (var server = GrpcTestServer.plaintext(GrpcTestServer.Reflection.V1)) {
+            var task = watch(server)
+                .options(GrpcOptions.builder().deadline(Property.ofValue(Duration.ofSeconds(1))).build())
+                .build();
+
+            var output = task.run(runContextFactory.of());
+
+            assertThat(output.getCount(), is(1));
+            assertThat(output.getMessages(), hasSize(1));
+            assertThat(output.getStatusCode(), is("DEADLINE_EXCEEDED"));
+        }
+    }
+
+    @Test
     void unaryMethodIsRejected() throws Exception {
         try (var server = GrpcTestServer.plaintext(GrpcTestServer.Reflection.V1)) {
             var task = watch(server).method(Property.ofValue("Check")).build();

@@ -50,9 +50,6 @@ import java.util.concurrent.atomic.AtomicReference;
 @Getter
 @NoArgsConstructor
 public abstract class AbstractGrpc extends Task {
-    // Default values are included so a zero or empty field is not silently dropped from the output.
-    private static final JsonFormat.Printer PRINTER = JsonFormat.printer().preservingProtoFieldNames().includingDefaultValueFields();
-
     @Schema(
         title = "Server host",
         description = "Hostname or IP address of the gRPC server."
@@ -153,7 +150,8 @@ public abstract class AbstractGrpc extends Task {
         CallOptions callOptions,
         AtomicReference<Metadata> trailers,
         String uri,
-        boolean failOnError
+        boolean failOnError,
+        JsonFormat.Printer printer
     ) {
     }
 
@@ -270,17 +268,26 @@ public abstract class AbstractGrpc extends Task {
             .map(value -> CallOptions.DEFAULT.withDeadlineAfter(value.toMillis(), TimeUnit.MILLISECONDS))
             .orElse(CallOptions.DEFAULT);
 
+        // Any fields can only be (un)packed with the message types of the resolved schema.
+        var typeRegistry = JsonFormat.TypeRegistry.newBuilder()
+            .add(protoMethod.getInputType())
+            .add(protoMethod.getOutputType())
+            .build();
+        // Default values are included so a zero or empty field is not silently dropped from the output.
+        var printer = JsonFormat.printer().usingTypeRegistry(typeRegistry).preservingProtoFieldNames().includingDefaultValueFields();
+
         var rPort = runContext.render(port).as(Integer.class).orElse(443);
         var uri = "grpc://" + runContext.render(host).as(String.class).orElse("") + ":" + rPort + "/" + rService + "/" + rMethod;
 
         return new Prepared(
             callChannel,
             grpcMethod,
-            buildRequest(runContext, protoMethod),
+            buildRequest(runContext, protoMethod, typeRegistry),
             callOptions,
             trailers,
             uri,
-            runContext.render(failOnError).as(Boolean.class).orElse(true)
+            runContext.render(failOnError).as(Boolean.class).orElse(true),
+            printer
         );
     }
 
@@ -295,8 +302,8 @@ public abstract class AbstractGrpc extends Task {
         return status;
     }
 
-    protected Map<String, Object> toMap(DynamicMessage message) throws Exception {
-        var json = PRINTER.print(message);
+    protected Map<String, Object> toMap(Prepared call, DynamicMessage message) throws Exception {
+        var json = call.printer().print(message);
         return JacksonMapper.toMap(json);
     }
 
@@ -337,11 +344,15 @@ public abstract class AbstractGrpc extends Task {
         return DescriptorResolver.findMethod(serviceDescriptor, rMethod);
     }
 
-    private DynamicMessage buildRequest(RunContext runContext, Descriptors.MethodDescriptor protoMethod) throws Exception {
+    private DynamicMessage buildRequest(
+        RunContext runContext,
+        Descriptors.MethodDescriptor protoMethod,
+        JsonFormat.TypeRegistry typeRegistry
+    ) throws Exception {
         var json = JacksonMapper.ofJson().writeValueAsString(runContext.render(message).asMap(String.class, Object.class));
         var builder = DynamicMessage.newBuilder(protoMethod.getInputType());
         try {
-            JsonFormat.parser().merge(json, builder);
+            JsonFormat.parser().usingTypeRegistry(typeRegistry).merge(json, builder);
         } catch (InvalidProtocolBufferException e) {
             throw new IllegalArgumentException(
                 "Invalid 'message' for " + protoMethod.getInputType().getFullName() + ": " + e.getMessage(), e);

@@ -38,6 +38,7 @@ import java.util.Map;
         Sends one request message and collects up to `maxMessages` response messages, then cancels the stream. \
         Messages are returned inline (`fetchType: FETCH`) or written to internal storage (`fetchType: STORE`). \
         A stream may never end on its own, so setting `options.deadline` is recommended. \
+        Reaching the deadline ends the stream normally: the messages received so far are returned with `statusCode` set to `DEADLINE_EXCEEDED`. \
         The task-level `timeout` also applies."""
 )
 @Plugin(
@@ -152,7 +153,7 @@ public class ServerStreaming extends AbstractGrpc implements RunnableTask<Server
             try (var out = file == null ? null : new BufferedOutputStream(new FileOutputStream(file))) {
                 var stream = ClientCalls.blockingServerStreamingCall(call.channel(), call.method(), call.callOptions(), call.request());
                 while (count < rMaxMessages && stream.hasNext()) {
-                    var message = toMap(stream.next());
+                    var message = toMap(call, stream.next());
                     if (out == null) {
                         messages.add(message);
                     } else {
@@ -164,7 +165,17 @@ public class ServerStreaming extends AbstractGrpc implements RunnableTask<Server
                     channel.shutdownNow();
                 }
             } catch (StatusRuntimeException e) {
-                status = handleFailure(runContext, call, e);
+                // The deadline is the intended way to bound an open stream, so what was received is kept.
+                if (e.getStatus().getCode() == Status.Code.DEADLINE_EXCEEDED) {
+                    status = e.getStatus();
+                    runContext.logger().info("Stream {} reached its deadline after {} message(s)", call.uri(), count);
+                } else {
+                    status = handleFailure(runContext, call, e);
+                }
+            } catch (Exception e) {
+                // Stop the open call so closeChannel does not wait on it.
+                channel.shutdownNow();
+                throw e;
             }
 
             var uri = file == null ? null : runContext.storage().putFile(file);
@@ -205,7 +216,7 @@ public class ServerStreaming extends AbstractGrpc implements RunnableTask<Server
 
         @Schema(
             title = "Status code name",
-            description = "gRPC status code name at the end of the stream, such as `OK` or `DEADLINE_EXCEEDED`."
+            description = "gRPC status code name at the end of the stream: `OK`, or `DEADLINE_EXCEEDED` when the deadline ended the stream. Other statuses fail the task unless `failOnError` is `false`."
         )
         private final String statusCode;
 

@@ -145,7 +145,7 @@ public class Request extends AbstractGrpc implements RunnableTask<Request.Output
             var call = prepare(runContext, channel, MethodDescriptor.MethodType.UNARY);
             try {
                 var response = ClientCalls.blockingUnaryCall(call.channel(), call.method(), call.callOptions(), call.request());
-                var body = toMap(response);
+                var body = toMap(call, response);
                 var rEncryptBody = runContext.render(encryptBody).as(Boolean.class).orElse(false);
 
                 var output = Output.builder()

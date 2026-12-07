@@ -8,6 +8,7 @@ import io.grpc.ServerCall;
 import io.grpc.ServerCallHandler;
 import io.grpc.ServerCredentials;
 import io.grpc.ServerInterceptor;
+import io.grpc.ServerServiceDefinition;
 import io.grpc.TlsServerCredentials;
 import io.grpc.protobuf.services.HealthStatusManager;
 import io.grpc.protobuf.services.ProtoReflectionService;
@@ -30,7 +31,7 @@ final class GrpcTestServer implements AutoCloseable {
     private final HealthStatusManager health = new HealthStatusManager();
     private final List<String> authorizations = new CopyOnWriteArrayList<>();
 
-    private GrpcTestServer(ServerCredentials credentials, Reflection reflection, long delayMillis) throws IOException {
+    private GrpcTestServer(ServerCredentials credentials, Reflection reflection, long delayMillis, List<ServerServiceDefinition> services) throws IOException {
         var builder = Grpc.newServerBuilderForPort(0, credentials)
             .addService(health.getHealthService())
             .intercept(new ServerInterceptor() {
@@ -51,6 +52,8 @@ final class GrpcTestServer implements AutoCloseable {
                 }
             });
 
+        services.forEach(builder::addService);
+
         switch (reflection) {
             case V1 -> builder.addService(ProtoReflectionServiceV1.newInstance());
             case V1ALPHA -> builder.addService(ProtoReflectionService.newInstance());
@@ -62,11 +65,15 @@ final class GrpcTestServer implements AutoCloseable {
     }
 
     static GrpcTestServer plaintext(Reflection reflection) throws IOException {
-        return new GrpcTestServer(InsecureServerCredentials.create(), reflection, 0);
+        return new GrpcTestServer(InsecureServerCredentials.create(), reflection, 0, List.of());
+    }
+
+    static GrpcTestServer withServices(Reflection reflection, ServerServiceDefinition... services) throws IOException {
+        return new GrpcTestServer(InsecureServerCredentials.create(), reflection, 0, List.of(services));
     }
 
     static GrpcTestServer slow(long delayMillis) throws IOException {
-        return new GrpcTestServer(InsecureServerCredentials.create(), Reflection.V1, delayMillis);
+        return new GrpcTestServer(InsecureServerCredentials.create(), Reflection.V1, delayMillis, List.of());
     }
 
     static GrpcTestServer tls(boolean requireClientCertificate) throws IOException {
@@ -75,7 +82,7 @@ final class GrpcTestServer implements AutoCloseable {
         if (requireClientCertificate) {
             credentials.trustManager(stream(TestCertificates.INSTANCE.caPem())).clientAuth(TlsServerCredentials.ClientAuth.REQUIRE);
         }
-        return new GrpcTestServer(credentials.build(), Reflection.V1, 0);
+        return new GrpcTestServer(credentials.build(), Reflection.V1, 0, List.of());
     }
 
     private static InputStream stream(String pem) {
