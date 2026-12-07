@@ -150,7 +150,7 @@ class RequestTest {
         try (var server = GrpcTestServer.tls(false)) {
             var task = check(server)
                 .plaintext(Property.ofValue(false))
-                .options(GrpcOptions.builder().tlsCertificate(Property.ofValue(GrpcTestServer.resourceAsString("certs/ca.pem"))).build())
+                .options(GrpcOptions.builder().tlsCertificate(Property.ofValue(TestCertificates.INSTANCE.caPem())).build())
                 .build();
 
             var output = task.run(runContextFactory.of());
@@ -165,9 +165,9 @@ class RequestTest {
             var task = check(server)
                 .plaintext(Property.ofValue(false))
                 .options(GrpcOptions.builder()
-                    .tlsCertificate(Property.ofValue(GrpcTestServer.resourceAsString("certs/ca.pem")))
-                    .clientCertificate(Property.ofValue(GrpcTestServer.resourceAsString("certs/client.pem")))
-                    .clientKey(Property.ofValue(GrpcTestServer.resourceAsString("certs/client.key")))
+                    .tlsCertificate(Property.ofValue(TestCertificates.INSTANCE.caPem()))
+                    .clientCertificate(Property.ofValue(TestCertificates.INSTANCE.clientPem()))
+                    .clientKey(Property.ofValue(TestCertificates.INSTANCE.clientKeyPem()))
                     .build())
                 .build();
 
@@ -182,7 +182,7 @@ class RequestTest {
         try (var server = GrpcTestServer.tls(true)) {
             var task = check(server)
                 .plaintext(Property.ofValue(false))
-                .options(GrpcOptions.builder().tlsCertificate(Property.ofValue(GrpcTestServer.resourceAsString("certs/ca.pem"))).build())
+                .options(GrpcOptions.builder().tlsCertificate(Property.ofValue(TestCertificates.INSTANCE.caPem())).build())
                 .build();
 
             assertThrows(IllegalStateException.class, () -> task.run(runContextFactory.of()));

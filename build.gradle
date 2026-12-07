@@ -93,6 +93,8 @@ dependencies {
     // test
     testImplementation "org.junit.jupiter:junit-jupiter-engine"
     testImplementation "org.hamcrest:hamcrest"
+    // generate TLS/mTLS fixtures at test time (version managed by the Kestra BOM)
+    testImplementation "org.bouncycastle:bcpkix-jdk18on"
     testImplementation "org.hamcrest:hamcrest-library"
 }
 

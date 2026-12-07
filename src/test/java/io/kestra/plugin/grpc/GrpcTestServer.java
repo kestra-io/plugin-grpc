@@ -13,6 +13,7 @@ import io.grpc.protobuf.services.HealthStatusManager;
 import io.grpc.protobuf.services.ProtoReflectionService;
 import io.grpc.protobuf.services.ProtoReflectionServiceV1;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -70,21 +71,15 @@ final class GrpcTestServer implements AutoCloseable {
 
     static GrpcTestServer tls(boolean requireClientCertificate) throws IOException {
         var credentials = TlsServerCredentials.newBuilder()
-            .keyManager(resource("certs/server.pem"), resource("certs/server.key"));
+            .keyManager(stream(TestCertificates.INSTANCE.serverPem()), stream(TestCertificates.INSTANCE.serverKeyPem()));
         if (requireClientCertificate) {
-            credentials.trustManager(resource("certs/ca.pem")).clientAuth(TlsServerCredentials.ClientAuth.REQUIRE);
+            credentials.trustManager(stream(TestCertificates.INSTANCE.caPem())).clientAuth(TlsServerCredentials.ClientAuth.REQUIRE);
         }
         return new GrpcTestServer(credentials.build(), Reflection.V1, 0);
     }
 
-    static InputStream resource(String path) {
-        return GrpcTestServer.class.getClassLoader().getResourceAsStream(path);
-    }
-
-    static String resourceAsString(String path) throws IOException {
-        try (var in = resource(path)) {
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        }
+    private static InputStream stream(String pem) {
+        return new ByteArrayInputStream(pem.getBytes(StandardCharsets.UTF_8));
     }
 
     int port() {
