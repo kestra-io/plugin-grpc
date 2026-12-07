@@ -1,10 +1,10 @@
 package io.kestra.plugin.grpc;
 
 import com.google.protobuf.DescriptorProtos.FileDescriptorSet;
+import io.grpc.health.v1.HealthCheckResponse.ServingStatus;
 import io.grpc.health.v1.HealthProto;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
-import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.core.utils.IdUtils;
@@ -12,7 +12,6 @@ import io.kestra.plugin.grpc.model.GrpcOptions;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
 
-import java.io.File;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.Map;
@@ -283,7 +282,7 @@ class RequestTest {
     void defaultValuedFieldsArePrinted() throws Exception {
         try (var server = GrpcTestServer.plaintext(GrpcTestServer.Reflection.V1)) {
             // UNKNOWN is the enum default (0), which proto JSON omits unless default values are requested
-            server.health().setStatus("", io.grpc.health.v1.HealthCheckResponse.ServingStatus.UNKNOWN);
+            server.health().setStatus("", ServingStatus.UNKNOWN);
 
             var output = check(server).build().run(runContextFactory.of());
 
@@ -294,7 +293,7 @@ class RequestTest {
     @Test
     void rendersExpressionsInPropertiesAndMessage() throws Exception {
         try (var server = GrpcTestServer.plaintext(GrpcTestServer.Reflection.V1)) {
-            server.health().setStatus("my.Service", io.grpc.health.v1.HealthCheckResponse.ServingStatus.NOT_SERVING);
+            server.health().setStatus("my.Service", ServingStatus.NOT_SERVING);
             var task = check(server)
                 .host(Property.ofExpression("{{ vars.host }}"))
                 .service(Property.ofExpression("{{ vars.service }}"))

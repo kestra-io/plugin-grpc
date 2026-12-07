@@ -5,23 +5,20 @@ import org.bouncycastle.asn1.x509.BasicConstraints;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.GeneralName;
 import org.bouncycastle.asn1.x509.GeneralNames;
-import org.bouncycastle.cert.X509v3CertificateBuilder;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.openssl.jcajce.JcaPEMWriter;
+import org.bouncycastle.openssl.jcajce.JcaPKCS8Generator;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 
 import java.io.StringWriter;
 import java.math.BigInteger;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.PublicKey;
 import java.security.cert.X509Certificate;
 import java.util.Date;
 
-/**
- * Generates a throwaway CA, a server certificate (localhost, 127.0.0.1) and a client certificate, PEM-encoded, in memory.
- * Nothing is written to disk so no key material ever lives in the repository.
- */
 final class TestCertificates {
     static final TestCertificates INSTANCE = generate();
 
@@ -77,15 +74,15 @@ final class TestCertificates {
             var server = sign(caName, new X500Name("CN=localhost"), serverKeys.getPublic(), caKeys, false, serverSans);
             var client = sign(caName, new X500Name("CN=kestra-grpc-test-client"), clientKeys.getPublic(), caKeys, false, null);
 
-            return new TestCertificates(pem(ca), pem(server), pem(serverKeys.getPrivate()), pem(client), pem(clientKeys.getPrivate()));
+            return new TestCertificates(pem(ca), pem(server), pem(new JcaPKCS8Generator(serverKeys.getPrivate(), null)), pem(client), pem(new JcaPKCS8Generator(clientKeys.getPrivate(), null)));
         } catch (Exception e) {
             throw new IllegalStateException("Unable to generate test certificates", e);
         }
     }
 
-    private static X509Certificate sign(X500Name issuer, X500Name subject, java.security.PublicKey publicKey, KeyPair signer, boolean isCa, GeneralNames sans) throws Exception {
+    private static X509Certificate sign(X500Name issuer, X500Name subject, PublicKey publicKey, KeyPair signer, boolean isCa, GeneralNames sans) throws Exception {
         var now = System.currentTimeMillis();
-        X509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
+        var builder = new JcaX509v3CertificateBuilder(
             issuer,
             BigInteger.valueOf(now),
             new Date(now - 60_000),

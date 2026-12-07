@@ -111,7 +111,7 @@ public class ServerStreaming extends AbstractGrpc implements RunnableTask<Server
         title = "Output mode",
         description = """
             `FETCH` returns the messages in the `messages` output. \
-            `STORE` writes one message per line to an internal storage file returned in `uri`, \
+            `STORE` writes the messages to an internal storage file returned in `uri`, one record per message in Kestra Ion format, \
             which is the right choice for large streams. \
             Only `FETCH` and `STORE` are supported, other `FetchType` values fail the task. Defaults to `FETCH`."""
     )

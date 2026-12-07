@@ -30,10 +30,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
 
-/**
- * Builds service descriptors from either a descriptor set or server reflection, resolving imports transitively.
- * Malformed schemas (missing or cyclic imports) fail with an explicit message.
- */
 final class DescriptorResolver {
     static final Duration DEFAULT_REFLECTION_TIMEOUT = Duration.ofSeconds(30);
 

@@ -51,7 +51,8 @@ public class GrpcOptions {
     @Schema(
         title = "Maximum inbound message size",
         description = """
-            Largest message accepted from the server, in bytes. Defaults to the gRPC default of 4194304 (4 MiB). \
+            Largest message accepted from the server, in bytes. Must be a positive number, otherwise the task fails. \
+            Defaults to the gRPC default of 4194304 (4 MiB). \
             Raise it when a call fails with `RESOURCE_EXHAUSTED`."""
     )
     @PluginProperty(group = "advanced")
