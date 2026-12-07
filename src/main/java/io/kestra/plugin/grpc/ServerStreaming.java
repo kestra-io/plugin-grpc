@@ -38,7 +38,7 @@ import java.util.Map;
         Sends one request message and collects up to `maxMessages` response messages, then cancels the stream. \
         Messages are returned inline (`fetchType: FETCH`) or written to internal storage (`fetchType: STORE`). \
         A stream may never end on its own, so setting `options.deadline` is recommended. \
-        Reaching the deadline ends the stream normally: the messages received so far are returned with `statusCode` set to `DEADLINE_EXCEEDED`. \
+        Reaching the deadline after at least one message ends the stream normally: the messages received so far are returned with `statusCode` set to `DEADLINE_EXCEEDED`. A deadline with no message received is a failure handled by `failOnError`. \
         The task-level `timeout` also applies."""
 )
 @Plugin(
@@ -166,7 +166,8 @@ public class ServerStreaming extends AbstractGrpc implements RunnableTask<Server
                 }
             } catch (StatusRuntimeException e) {
                 // The deadline is the intended way to bound an open stream, so what was received is kept.
-                if (e.getStatus().getCode() == Status.Code.DEADLINE_EXCEEDED) {
+                // With no message at all it is a plain failure, left to failOnError.
+                if (e.getStatus().getCode() == Status.Code.DEADLINE_EXCEEDED && count > 0) {
                     status = e.getStatus();
                     runContext.logger().info("Stream {} reached its deadline after {} message(s)", call.uri(), count);
                 } else {
@@ -216,7 +217,7 @@ public class ServerStreaming extends AbstractGrpc implements RunnableTask<Server
 
         @Schema(
             title = "Status code name",
-            description = "gRPC status code name at the end of the stream: `OK`, or `DEADLINE_EXCEEDED` when the deadline ended the stream. Other statuses fail the task unless `failOnError` is `false`."
+            description = "gRPC status code name at the end of the stream: `OK`, or `DEADLINE_EXCEEDED` when the deadline ended a stream that had already received messages. Other statuses fail the task unless `failOnError` is `false`."
         )
         private final String statusCode;
 

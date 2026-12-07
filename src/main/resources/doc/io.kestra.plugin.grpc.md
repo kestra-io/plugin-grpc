@@ -20,6 +20,7 @@ The task needs the service schema to build the request and decode the response:
 
 - By default it uses server reflection (`grpc.reflection.v1`, falling back to `v1alpha`). The server must expose the reflection service.
 - Set `protoDescriptor` to the internal storage URI of a descriptor set to skip reflection. Build it with `protoc --descriptor_set_out=service.binpb --include_imports service.proto`. Without `--include_imports` the task fails with a missing proto file error.
+- `Any` fields: with `protoDescriptor`, every message type in the set can be packed or unpacked. With reflection, only types defined in the files of the request and response messages (and their imports) are known, so an `Any` holding a type from another file fails with `Cannot find type for url`. Use `protoDescriptor` in that case.
 
 `service` is the fully qualified name, including the proto package (for example `grpc.health.v1.Health`). `message` uses the proto JSON mapping: field names, `int64` as strings, enums by name.
 

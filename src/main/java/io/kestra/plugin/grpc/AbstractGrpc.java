@@ -39,6 +39,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
@@ -86,7 +87,10 @@ public abstract class AbstractGrpc extends Task {
         title = "Request message",
         description = """
             Request body as a map of the proto message fields, using the proto JSON mapping \
-            (for example `{"service": "my.Service"}`). Defaults to an empty message."""
+            (for example `{"service": "my.Service"}`). Defaults to an empty message. \
+            A `google.protobuf.Any` field needs its `@type`, and the packed type must be known: \
+            with server reflection only types defined in the request or response files and their imports \
+            are supported, use `protoDescriptor` for any other type."""
     )
     @Builder.Default
     @PluginProperty(group = "main")
@@ -119,7 +123,9 @@ public abstract class AbstractGrpc extends Task {
         description = """
             Internal storage URI of a compiled descriptor set (`.binpb`) describing the service. \
             When set, server reflection is not used. Build it with \
-            `protoc --descriptor_set_out=service.binpb --include_imports service.proto`."""
+            `protoc --descriptor_set_out=service.binpb --include_imports service.proto`. \
+            Every message type in the set can be used inside an `Any` field. With server reflection, \
+            only the types in the files of the request and response messages (and their imports) can."""
     )
     @PluginProperty(group = "advanced", internalStorageURI = true)
     protected Property<String> protoDescriptor;
@@ -244,7 +250,8 @@ public abstract class AbstractGrpc extends Task {
         var rDeadline = options == null ? Optional.<Duration>empty() : runContext.render(options.getDeadline()).as(Duration.class);
         rDeadline.ifPresent(value -> positive("options.deadline", value));
 
-        var protoMethod = resolveMethod(runContext, channel, rService, rMethod, rDeadline.orElse(DescriptorResolver.DEFAULT_REFLECTION_TIMEOUT));
+        var resolved = resolveMethod(runContext, channel, rService, rMethod, rDeadline.orElse(DescriptorResolver.DEFAULT_REFLECTION_TIMEOUT));
+        var protoMethod = resolved.method();
         var actualType = methodType(protoMethod);
         if (actualType != expectedType) {
             throw new IllegalArgumentException(
@@ -272,6 +279,7 @@ public abstract class AbstractGrpc extends Task {
         var typeRegistry = JsonFormat.TypeRegistry.newBuilder()
             .add(protoMethod.getInputType())
             .add(protoMethod.getOutputType())
+            .add(resolved.messageTypes())
             .build();
         // Default values are included so a zero or empty field is not silently dropped from the output.
         var printer = JsonFormat.printer().usingTypeRegistry(typeRegistry).preservingProtoFieldNames().includingDefaultValueFields();
@@ -325,7 +333,10 @@ public abstract class AbstractGrpc extends Task {
         return result;
     }
 
-    private Descriptors.MethodDescriptor resolveMethod(
+    private record ResolvedMethod(Descriptors.MethodDescriptor method, List<Descriptors.Descriptor> messageTypes) {
+    }
+
+    private ResolvedMethod resolveMethod(
         RunContext runContext,
         Channel channel,
         String rService,
@@ -333,15 +344,14 @@ public abstract class AbstractGrpc extends Task {
         Duration reflectionTimeout
     ) throws Exception {
         var rDescriptor = runContext.render(protoDescriptor).as(String.class);
-        Descriptors.ServiceDescriptor serviceDescriptor;
         if (rDescriptor.isPresent()) {
             try (var in = runContext.storage().getFile(URI.create(rDescriptor.get()))) {
-                serviceDescriptor = DescriptorResolver.fromDescriptorSet(in, rService);
+                var schema = DescriptorResolver.fromDescriptorSet(in, rService);
+                return new ResolvedMethod(DescriptorResolver.findMethod(schema.service(), rMethod), schema.messageTypes());
             }
-        } else {
-            serviceDescriptor = DescriptorResolver.fromReflection(channel, rService, reflectionTimeout);
         }
-        return DescriptorResolver.findMethod(serviceDescriptor, rMethod);
+        var serviceDescriptor = DescriptorResolver.fromReflection(channel, rService, reflectionTimeout);
+        return new ResolvedMethod(DescriptorResolver.findMethod(serviceDescriptor, rMethod), List.of());
     }
 
     private DynamicMessage buildRequest(

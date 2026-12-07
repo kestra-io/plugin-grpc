@@ -36,12 +36,35 @@ final class DescriptorResolver {
     private DescriptorResolver() {
     }
 
-    static ServiceDescriptor fromDescriptorSet(InputStream descriptorSet, String service) throws IOException {
+    /**
+     * The service plus one message type per file of the descriptor set, so types packed into an
+     * {@code Any} can be resolved even when the service file does not import them.
+     */
+    record Schema(ServiceDescriptor service, List<Descriptors.Descriptor> messageTypes) {
+    }
+
+    static Schema fromDescriptorSet(InputStream descriptorSet, String service) throws IOException {
         var protos = new LinkedHashMap<String, FileDescriptorProto>();
         for (var file : FileDescriptorSet.parseFrom(descriptorSet).getFileList()) {
             protos.put(file.getName(), file);
         }
-        return findService(protos, service);
+
+        var built = new HashMap<String, FileDescriptor>();
+        var serviceDescriptor = findService(protos, service, built);
+
+        // Registering any message of a file registers the whole file, so one per file is enough.
+        var messageTypes = new ArrayList<Descriptors.Descriptor>();
+        for (var name : protos.keySet()) {
+            try {
+                var file = build(name, protos, built, new LinkedHashSet<>());
+                if (!file.getMessageTypes().isEmpty()) {
+                    messageTypes.add(file.getMessageTypes().get(0));
+                }
+            } catch (IllegalStateException ignored) {
+                // A file unrelated to the service may be incomplete, it only matters for Any resolution.
+            }
+        }
+        return new Schema(serviceDescriptor, messageTypes);
     }
 
     static ServiceDescriptor fromReflection(Channel channel, String service, Duration timeout) {
@@ -106,7 +129,7 @@ final class DescriptorResolver {
             }
         }
 
-        return findService(protos, service);
+        return findService(protos, service, new HashMap<>());
     }
 
     private static List<FileDescriptorProto> parse(List<ByteString> files) {
@@ -119,8 +142,7 @@ final class DescriptorResolver {
         }).toList();
     }
 
-    private static ServiceDescriptor findService(Map<String, FileDescriptorProto> protos, String service) {
-        var built = new HashMap<String, FileDescriptor>();
+    private static ServiceDescriptor findService(Map<String, FileDescriptorProto> protos, String service, Map<String, FileDescriptor> built) {
         var available = new ArrayList<String>();
 
         for (var proto : protos.values()) {
