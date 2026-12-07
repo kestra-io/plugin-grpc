@@ -1,4 +1,4 @@
-package io.kestra.plugin.templates;
+package io.kestra.plugin.grpc;
 
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.property.Property;
@@ -31,13 +31,13 @@ import org.slf4j.Logger;
 
                 tasks:
                   - id: reverse
-                    type: io.kestra.plugin.templates.Example
+                    type: io.kestra.plugin.grpc.GrpcTask
                     format: "Text to be reverted"
                 """
         )
     }
 )
-public class Example extends Task implements RunnableTask<Example.Output> {
+public class GrpcTask extends Task implements RunnableTask<GrpcTask.Output> {
     @Schema(
         title = "Short description for this input",
         description = "Full description of this input"
@@ -45,7 +45,7 @@ public class Example extends Task implements RunnableTask<Example.Output> {
     private Property<String> format;
 
     @Override
-    public Example.Output run(RunContext runContext) throws Exception {
+    public GrpcTask.Output run(RunContext runContext) throws Exception {
         Logger logger = runContext.logger();
 
         String render = runContext.render(format).as(String.class).orElse("");
