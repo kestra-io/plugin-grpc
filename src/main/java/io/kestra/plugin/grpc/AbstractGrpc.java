@@ -50,6 +50,9 @@ import java.util.concurrent.atomic.AtomicReference;
 @Getter
 @NoArgsConstructor
 public abstract class AbstractGrpc extends Task {
+    // Default values are included so a zero or empty field is not silently dropped from the output.
+    private static final JsonFormat.Printer PRINTER = JsonFormat.printer().preservingProtoFieldNames().includingDefaultValueFields();
+
     @Schema(
         title = "Server host",
         description = "Hostname or IP address of the gRPC server."
@@ -196,18 +199,30 @@ public abstract class AbstractGrpc extends Task {
 
         if (options != null) {
             runContext.render(options.getKeepAliveTime()).as(Duration.class)
-                .ifPresent(value -> builder.keepAliveTime(value.toMillis(), TimeUnit.MILLISECONDS));
+                .ifPresent(value -> builder.keepAliveTime(positive("options.keepAliveTime", value), TimeUnit.MILLISECONDS));
             runContext.render(options.getKeepAliveTimeout()).as(Duration.class)
-                .ifPresent(value -> builder.keepAliveTimeout(value.toMillis(), TimeUnit.MILLISECONDS));
+                .ifPresent(value -> builder.keepAliveTimeout(positive("options.keepAliveTimeout", value), TimeUnit.MILLISECONDS));
             runContext.render(options.getKeepAliveWithoutCalls()).as(Boolean.class)
                 .ifPresent(builder::keepAliveWithoutCalls);
             runContext.render(options.getMaxInboundMessageSize()).as(Integer.class)
-                .ifPresent(builder::maxInboundMessageSize);
+                .ifPresent(value -> {
+                    if (value <= 0) {
+                        throw new IllegalArgumentException("'options.maxInboundMessageSize' must be a positive number of bytes, got " + value);
+                    }
+                    builder.maxInboundMessageSize(value);
+                });
         }
 
         var channel = builder.build();
         activeChannel.set(channel);
         return channel;
+    }
+
+    private static long positive(String name, Duration value) {
+        if (value.isZero() || value.isNegative()) {
+            throw new IllegalArgumentException("'" + name + "' must be a positive duration, got " + value);
+        }
+        return value.toMillis();
     }
 
     protected void closeChannel(ManagedChannel channel) {
@@ -229,6 +244,7 @@ public abstract class AbstractGrpc extends Task {
         var rMethod = runContext.render(method).as(String.class)
             .orElseThrow(() -> new IllegalArgumentException("'method' is required"));
         var rDeadline = options == null ? Optional.<Duration>empty() : runContext.render(options.getDeadline()).as(Duration.class);
+        rDeadline.ifPresent(value -> positive("options.deadline", value));
 
         var protoMethod = resolveMethod(runContext, channel, rService, rMethod, rDeadline.orElse(DescriptorResolver.DEFAULT_REFLECTION_TIMEOUT));
         var actualType = methodType(protoMethod);
@@ -280,7 +296,7 @@ public abstract class AbstractGrpc extends Task {
     }
 
     protected Map<String, Object> toMap(DynamicMessage message) throws Exception {
-        var json = JsonFormat.printer().preservingProtoFieldNames().print(message);
+        var json = PRINTER.print(message);
         return JacksonMapper.toMap(json);
     }
 

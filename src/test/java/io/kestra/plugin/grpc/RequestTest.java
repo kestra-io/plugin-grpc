@@ -278,4 +278,52 @@ class RequestTest {
             assertThat(exception.getMessage(), containsString("bogus"));
         }
     }
+
+    @Test
+    void defaultValuedFieldsArePrinted() throws Exception {
+        try (var server = GrpcTestServer.plaintext(GrpcTestServer.Reflection.V1)) {
+            // UNKNOWN is the enum default (0), which proto JSON omits unless default values are requested
+            server.health().setStatus("", io.grpc.health.v1.HealthCheckResponse.ServingStatus.UNKNOWN);
+
+            var output = check(server).build().run(runContextFactory.of());
+
+            assertThat(output.getBody(), hasEntry("status", "UNKNOWN"));
+        }
+    }
+
+    @Test
+    void rendersExpressionsInPropertiesAndMessage() throws Exception {
+        try (var server = GrpcTestServer.plaintext(GrpcTestServer.Reflection.V1)) {
+            server.health().setStatus("my.Service", io.grpc.health.v1.HealthCheckResponse.ServingStatus.NOT_SERVING);
+            var task = check(server)
+                .host(Property.ofExpression("{{ vars.host }}"))
+                .service(Property.ofExpression("{{ vars.service }}"))
+                // a flow YAML map reaches the task as a templated string, which is what ofExpression reproduces
+                .message(Property.ofExpression("{\"service\": \"{{ vars.target }}\"}"))
+                .build();
+
+            var output = task.run(runContextFactory.of(Map.of(
+                "vars", Map.of("host", "localhost", "service", HEALTH, "target", "my.Service"))));
+
+            assertThat(output.getUri(), is("grpc://localhost:" + server.port() + "/" + HEALTH + "/Check"));
+            assertThat(output.getBody(), hasEntry("status", "NOT_SERVING"));
+        }
+    }
+
+    @Test
+    void nonPositiveOptionsAreRejected() throws Exception {
+        try (var server = GrpcTestServer.plaintext(GrpcTestServer.Reflection.V1)) {
+            var size = check(server).options(GrpcOptions.builder().maxInboundMessageSize(Property.ofValue(0)).build()).build();
+            var sizeError = assertThrows(IllegalArgumentException.class, () -> size.run(runContextFactory.of()));
+            assertThat(sizeError.getMessage(), containsString("maxInboundMessageSize"));
+
+            var keepAlive = check(server).options(GrpcOptions.builder().keepAliveTime(Property.ofValue(Duration.ZERO)).build()).build();
+            var keepAliveError = assertThrows(IllegalArgumentException.class, () -> keepAlive.run(runContextFactory.of()));
+            assertThat(keepAliveError.getMessage(), containsString("keepAliveTime"));
+
+            var deadline = check(server).options(GrpcOptions.builder().deadline(Property.ofValue(Duration.ofSeconds(-1))).build()).build();
+            var deadlineError = assertThrows(IllegalArgumentException.class, () -> deadline.run(runContextFactory.of()));
+            assertThat(deadlineError.getMessage(), containsString("deadline"));
+        }
+    }
 }

@@ -22,7 +22,6 @@ import lombok.experimental.SuperBuilder;
 
 import java.io.BufferedOutputStream;
 import java.io.FileOutputStream;
-import java.io.OutputStream;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
@@ -94,12 +93,15 @@ import java.util.Map;
 )
 public class ServerStreaming extends AbstractGrpc implements RunnableTask<ServerStreaming.Output> {
     static final int MAX_MESSAGES_LIMIT = 10_000_000;
+    // FETCH keeps every message in memory, so it gets a much lower cap than STORE.
+    static final int MAX_FETCH_MESSAGES_LIMIT = 10_000;
 
     @Schema(
         title = "Maximum number of messages",
         description = """
             Stop and cancel the stream once this many messages were received. \
-            The stream also ends when the server completes it. Between 1 and 10000000, defaults to `100`."""
+            The stream also ends when the server completes it. Between 1 and 10000000 with `fetchType: STORE`, \
+            and at most 10000 with `fetchType: FETCH` because messages are held in memory. Defaults to `100`."""
     )
     @Builder.Default
     @PluginProperty(group = "reliability")
@@ -110,7 +112,8 @@ public class ServerStreaming extends AbstractGrpc implements RunnableTask<Server
         description = """
             `FETCH` returns the messages in the `messages` output. \
             `STORE` writes one message per line to an internal storage file returned in `uri`, \
-            which is the right choice for large streams. Defaults to `FETCH`."""
+            which is the right choice for large streams. \
+            Only `FETCH` and `STORE` are supported, other `FetchType` values fail the task. Defaults to `FETCH`."""
     )
     @Builder.Default
     @PluginProperty(group = "processing")
@@ -133,6 +136,11 @@ public class ServerStreaming extends AbstractGrpc implements RunnableTask<Server
             throw new IllegalArgumentException("'maxMessages' must be between 1 and " + MAX_MESSAGES_LIMIT + ", got " + rMaxMessages);
         }
 
+        if (rFetchType == FetchType.FETCH && rMaxMessages > MAX_FETCH_MESSAGES_LIMIT) {
+            throw new IllegalArgumentException("'maxMessages' is limited to " + MAX_FETCH_MESSAGES_LIMIT
+                + " with 'fetchType: FETCH' because messages are kept in memory, got " + rMaxMessages + ". Use 'fetchType: STORE' for larger streams");
+        }
+
         var channel = openChannel(runContext);
         try {
             var call = prepare(runContext, channel, MethodDescriptor.MethodType.SERVER_STREAMING);
@@ -141,7 +149,7 @@ public class ServerStreaming extends AbstractGrpc implements RunnableTask<Server
             var count = 0;
             var status = Status.OK;
 
-            try (OutputStream out = file == null ? null : new BufferedOutputStream(new FileOutputStream(file))) {
+            try (var out = file == null ? null : new BufferedOutputStream(new FileOutputStream(file))) {
                 var stream = ClientCalls.blockingServerStreamingCall(call.channel(), call.method(), call.callOptions(), call.request());
                 while (count < rMaxMessages && stream.hasNext()) {
                     var message = toMap(stream.next());
@@ -159,7 +167,7 @@ public class ServerStreaming extends AbstractGrpc implements RunnableTask<Server
                 status = handleFailure(runContext, call, e);
             }
 
-            URI uri = file == null ? null : runContext.storage().putFile(file);
+            var uri = file == null ? null : runContext.storage().putFile(file);
             runContext.logger().info("Received {} message(s) from {}", count, call.uri());
 
             return Output.builder()

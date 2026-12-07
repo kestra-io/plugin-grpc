@@ -19,9 +19,11 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -29,7 +31,8 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
 
 /**
- * Resolves protobuf service descriptors from a descriptor set file or from server reflection.
+ * Builds service descriptors from either a descriptor set or server reflection, resolving imports transitively.
+ * Malformed schemas (missing or cyclic imports) fail with an explicit message.
  */
 final class DescriptorResolver {
     static final Duration DEFAULT_REFLECTION_TIMEOUT = Duration.ofSeconds(30);
@@ -129,7 +132,7 @@ final class DescriptorResolver {
             for (var declared : proto.getServiceList()) {
                 var fullName = prefix + declared.getName();
                 if (fullName.equals(service)) {
-                    return build(proto.getName(), protos, built).findServiceByName(declared.getName());
+                    return build(proto.getName(), protos, built, new LinkedHashSet<>()).findServiceByName(declared.getName());
                 }
                 available.add(fullName);
             }
@@ -138,7 +141,7 @@ final class DescriptorResolver {
         throw new IllegalArgumentException("Service '" + service + "' not found. Available services: " + available);
     }
 
-    private static FileDescriptor build(String name, Map<String, FileDescriptorProto> protos, Map<String, FileDescriptor> built) {
+    private static FileDescriptor build(String name, Map<String, FileDescriptorProto> protos, Map<String, FileDescriptor> built, Set<String> visiting) {
         var existing = built.get(name);
         if (existing != null) {
             return existing;
@@ -151,13 +154,18 @@ final class DescriptorResolver {
                     + "'protoc --include_imports', or check that the server reflection exposes its dependencies.");
         }
 
+        if (!visiting.add(name)) {
+            throw new IllegalStateException("Cyclic proto import detected: " + String.join(" -> ", visiting) + " -> " + name);
+        }
+
         try {
             var dependencies = new FileDescriptor[proto.getDependencyCount()];
             for (var i = 0; i < dependencies.length; i++) {
-                dependencies[i] = build(proto.getDependency(i), protos, built);
+                dependencies[i] = build(proto.getDependency(i), protos, built, visiting);
             }
             var file = FileDescriptor.buildFrom(proto, dependencies);
             built.put(name, file);
+            visiting.remove(name);
             return file;
         } catch (Descriptors.DescriptorValidationException e) {
             throw new IllegalStateException("Invalid proto file '" + name + "': " + e.getMessage(), e);

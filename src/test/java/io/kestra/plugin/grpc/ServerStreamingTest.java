@@ -68,6 +68,21 @@ class ServerStreamingTest {
         }
     }
 
+    @Test
+    void rejectsLargeMaxMessagesWithFetch() {
+        var task = ServerStreaming.builder()
+            .id(IdUtils.create())
+            .type(ServerStreaming.class.getName())
+            .host(Property.ofValue("localhost"))
+            .service(Property.ofValue("grpc.health.v1.Health"))
+            .method(Property.ofValue("Watch"))
+            .maxMessages(Property.ofValue(ServerStreaming.MAX_FETCH_MESSAGES_LIMIT + 1))
+            .build();
+
+        var e = assertThrows(IllegalArgumentException.class, () -> task.run(runContextFactory.of()));
+        assertThat(e.getMessage(), containsString("fetchType: STORE"));
+    }
+
     private ServerStreaming.ServerStreamingBuilder<?, ?> watch(GrpcTestServer server) {
         return ServerStreaming.builder()
             .id(IdUtils.create())
