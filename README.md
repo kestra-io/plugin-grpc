@@ -39,14 +39,14 @@
 
 ## Why
 
-- What user problem does this solve? Teams need a concrete starting point for building and validating new Kestra plugins without recreating the same project scaffolding from scratch.
-- Why would a team adopt this plugin in a workflow? It gives plugin authors a ready-made reference repo they can adapt alongside their own build, test, and publishing workflow.
-- What operational/business outcome does it enable? It shortens plugin delivery time, reduces setup mistakes, and makes internal or partner plugin development more repeatable.
+- Call gRPC services from Kestra flows without writing client code or generating stubs.
+- The service schema comes from server reflection or from a compiled `.binpb` descriptor set, so one task works with any gRPC server.
+- Plaintext, TLS and mTLS connections, bearer tokens through headers, deadlines, keepalive and message size limits.
 
 ## What
 
-- Provides plugin components under `io.kestra.plugin.grpc`.
-- Includes classes such as `Example`, `Trigger`.
+- `io.kestra.plugin.grpc.Request`: unary RPC.
+- `io.kestra.plugin.grpc.ServerStreaming`: server-streaming RPC, collecting messages inline or in internal storage.
 
 ## Running Kestra locally with this plugin
 
